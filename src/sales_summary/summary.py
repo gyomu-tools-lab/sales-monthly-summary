@@ -1,14 +1,18 @@
 """月×商品の集計とExcel出力。"""
 from collections import defaultdict
+from collections.abc import Iterable
+from pathlib import Path
 
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
-from .reader import CsvError
+from .errors import SummaryError
 
 
-def aggregate(records):
+def aggregate(
+    records: Iterable[tuple[str, str, int]],
+) -> tuple[list[str], list[str], dict[tuple[str, str], int]]:
     """(月, 商品, 金額) の一覧から (月のリスト, 商品のリスト, {(月, 商品): 合計}) を返す。"""
     totals = defaultdict(int)
     for month, product, amount in records:
@@ -22,7 +26,7 @@ def _display_width(s: str) -> int:
     return sum(2 if ord(c) > 0x7F else 1 for c in s)
 
 
-def write_xlsx(records, path):
+def write_xlsx(records: Iterable[tuple[str, str, int]], path: str | Path) -> None:
     months, products, totals = aggregate(records)
     wb = Workbook()
     ws = wb.active
@@ -54,8 +58,9 @@ def write_xlsx(records, path):
         ws.column_dimensions[get_column_letter(col)].width = max(width + 3, 10)
     ws.freeze_panes = "B2"
     try:
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
         wb.save(path)
     except PermissionError:
-        raise CsvError(f"出力ファイルに書き込めません: {path}（Excelで開いている場合は閉じてください）")
+        raise SummaryError(f"出力ファイルに書き込めません: {path}（Excelで開いている場合は閉じてください）")
     except OSError as e:
-        raise CsvError(f"出力ファイルを保存できません: {path}（{e.strerror}）")
+        raise SummaryError(f"出力ファイルを保存できません: {path}（{e.strerror}）")

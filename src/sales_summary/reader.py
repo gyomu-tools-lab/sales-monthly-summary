@@ -1,9 +1,12 @@
 """CSVの読み込み。文字コード判定、行ごとの検証、不正行のスキップを担当する。"""
 import csv
+import io
 import logging
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
+
+from .errors import CsvError
 
 logger = logging.getLogger("sales_summary")
 
@@ -13,19 +16,15 @@ JP_DATE_PATTERN = re.compile(r"(\d{4})年(\d{1,2})月(\d{1,2})日")
 AMOUNT_NOISE = re.compile(r"[,，¥￥円\s]")
 
 
-class CsvError(Exception):
-    """処理を続けられないエラー（利用者向けメッセージを持つ）。"""
-
-
 @dataclass
 class ReadResult:
-    records: list = field(default_factory=list)  # (年月 "YYYY-MM", 商品, 金額)
+    records: list[tuple[str, str, int]] = field(default_factory=list)  # (年月 "YYYY-MM", 商品, 金額)
     read_count: int = 0
-    skipped: list = field(default_factory=list)  # (行番号, 理由)
+    skipped: list[tuple[int, str]] = field(default_factory=list)  # (行番号, 理由)
     encoding: str = ""
 
 
-def decode_bytes(raw: bytes):
+def decode_bytes(raw: bytes) -> tuple[str, str]:
     """UTF-8（BOM付き含む）→ Shift_JIS(cp932) の順に試す。"""
     for enc in ("utf-8-sig", "cp932"):
         try:
@@ -56,7 +55,7 @@ def parse_amount(text: str) -> int:
 
 def parse_text(text: str) -> ReadResult:
     result = ReadResult()
-    reader = csv.reader(text.splitlines())
+    reader = csv.reader(io.StringIO(text, newline=""))
     try:
         header = [h.strip() for h in next(reader)]
     except StopIteration:

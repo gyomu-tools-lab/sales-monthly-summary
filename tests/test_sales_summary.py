@@ -1,3 +1,4 @@
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -6,7 +7,9 @@ import pytest
 from openpyxl import load_workbook
 
 from sales_summary.cli import main
-from sales_summary.reader import CsvError, parse_text, read_csv
+from sales_summary.errors import CsvError, SummaryError, ToolError
+from sales_summary.reader import parse_amount, parse_date, parse_text, read_csv
+from sales_summary.summary import write_xlsx
 
 CSV = "日付,商品,金額\n2026-01-05,ペン,1000\n2026/01/20,ペン,\"2,500\"\n2026-01-21,ノート,300\n2026-02-03,ペン,700\n"
 
@@ -66,5 +69,55 @@ def test_missing_file():
 
 def test_module_help():
     r = subprocess.run([sys.executable, "-m", "sales_summary", "--help"], capture_output=True, text=True,
-                       env={"PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")})
+                       env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")})
     assert r.returncode == 0 and "月×商品" in r.stdout
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("¥12800", 12800), ("12800円", 12800), ("12,800", 12800), (" 1,200 ", 1200), ("-500", -500), ("0", 0),
+])
+def test_parse_amount_ok(text, expected):
+    assert parse_amount(text) == expected
+
+
+@pytest.mark.parametrize("text", ["abc", "", "12.5", "1 2 3a"])
+def test_parse_amount_ng(text):
+    with pytest.raises(ValueError):
+        parse_amount(text)
+
+
+@pytest.mark.parametrize("text", ["2026年1月31日", "2026.01.31", "2026/1/31", "2026-01-31"])
+def test_parse_date_ok(text):
+    assert parse_date(text) == "2026-01"
+
+
+@pytest.mark.parametrize("text", ["2026-13-01", "2026-02-30", "令和8年1月5日", ""])
+def test_parse_date_ng(text):
+    with pytest.raises(ValueError):
+        parse_date(text)
+
+
+def test_negative_amount_summed(tmp_path):
+    code, out = run(tmp_path, "日付,商品,金額\n2026-01-01,ペン,1000\n2026-01-02,ペン,-300\n")
+    assert code == 0
+    assert load_workbook(out).active["C2"].value == 700
+
+
+def test_output_dir_created(tmp_path):
+    out = tmp_path / "new" / "sub" / "out.xlsx"
+    src = tmp_path / "in.csv"
+    src.write_text(CSV, encoding="utf-8")
+    assert main([str(src), "-o", str(out)]) == 0 and out.exists()
+
+
+def test_write_error_is_summary_error(tmp_path):
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    with pytest.raises(SummaryError) as ei:
+        write_xlsx([("2026-01", "ペン", 1)], blocker / "out.xlsx")
+    assert isinstance(ei.value, ToolError) and not isinstance(ei.value, CsvError)
+
+
+def test_quoted_newline_in_field():
+    r = parse_text('日付,商品,金額\n2026-01-01,"ペン\nA",100\n')
+    assert r.read_count == 1

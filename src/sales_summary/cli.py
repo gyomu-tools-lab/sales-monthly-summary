@@ -2,11 +2,12 @@ import argparse
 import logging
 import sys
 
-from .reader import CsvError, read_csv
+from .errors import CsvError, ToolError
+from .reader import read_csv
 from .summary import write_xlsx
 
 
-def build_parser():
+def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="python -m sales_summary",
         description="売上CSV（日付・商品・金額）を月×商品で集計し、Excelファイルに出力します。"
@@ -19,7 +20,7 @@ def build_parser():
     return p
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     logging.basicConfig(level=logging.WARNING, format="[警告] %(message)s", stream=sys.stderr)
     try:
@@ -27,7 +28,7 @@ def main(argv=None):
         if not result.records:
             raise CsvError("集計できるデータ行がありません。")
         write_xlsx(result.records, args.output)
-    except CsvError as e:
+    except ToolError as e:
         print(f"[エラー] {e}", file=sys.stderr)
         return 1
     print(f"文字コード: {result.encoding}")
